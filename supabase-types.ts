@@ -129,6 +129,7 @@ export interface Database {
     Functions: {
       reset_wallet_data: { Args: never; Returns: undefined };
       record_wallet_expense: { Args: { expense_data: Transaction }; Returns: number };
+      resume_previous_cycle: { Args: { current_id: string; previous_id: string; include_income: boolean }; Returns: undefined };
     };
   };
 }

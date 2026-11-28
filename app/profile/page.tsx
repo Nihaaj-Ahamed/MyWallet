@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { User } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { useWallet } from '@/context/WalletContext';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -21,6 +22,10 @@ import {
 
 export default function ProfilePage() {
   const router = useRouter();
+  const { cycles, loading: walletLoading, resumePreviousCycle } = useWallet();
+  const [currentCycle, previousCycle] = cycles;
+  const [showResumeOptions, setShowResumeOptions] = useState(false);
+  const [resumingCycle, setResumingCycle] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [fullName, setFullName] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -124,6 +129,22 @@ export default function ProfilePage() {
       setNewPassword('');
       setConfirmPassword('');
       setNotice('Password changed successfully.');
+    }
+  };
+
+  const resumeCycle = async (includeIncome: boolean) => {
+    if (!currentCycle || !previousCycle || resumingCycle || resettingData) return;
+    setResumingCycle(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await resumePreviousCycle(currentCycle.id, previousCycle.id, includeIncome);
+      setShowResumeOptions(false);
+      setNotice('Previous Day Cycle resumed.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to resume the previous Day Cycle.');
+    } finally {
+      setResumingCycle(false);
     }
   };
 
@@ -276,8 +297,32 @@ export default function ProfilePage() {
 
         <section className="glass-panel mt-4 p-5 md:p-6">
           <h2 className="text-base font-extrabold">Wallet Data</h2>
+          <button
+            type="button"
+            onClick={() => setShowResumeOptions(true)}
+            disabled={walletLoading || !previousCycle || resumingCycle || resettingData}
+            aria-expanded={showResumeOptions}
+            className="mt-3 min-h-[44px] rounded-full border border-slate-300 px-5 py-2 text-sm font-bold disabled:opacity-50"
+          >
+            Resume Previous Day Cycle
+          </button>
+          {showResumeOptions && currentCycle && previousCycle && (
+            <div className="mt-3 space-y-3 rounded-xl border border-slate-300 p-4">
+              <p className="text-sm">Resume the cycle that started on {previousCycle.start_date}. The current cycle’s transactions and deductions will move to it.</p>
+              <p className="text-sm">Add Rs. {currentCycle.income.toLocaleString()} from the current cycle’s Base Income to the previous cycle’s budget?</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={resumingCycle} onClick={() => void resumeCycle(true)} className="pill-button-primary min-h-[44px] px-4 text-sm">
+                  {resumingCycle ? 'Resuming…' : 'Resume and add income'}
+                </button>
+                <button type="button" disabled={resumingCycle} onClick={() => void resumeCycle(false)} className="min-h-[44px] rounded-full border border-slate-300 px-4 text-sm font-bold">
+                  Resume without adding income
+                </button>
+                <button type="button" disabled={resumingCycle} onClick={() => setShowResumeOptions(false)} className="min-h-[44px] px-3 text-sm">Cancel</button>
+              </div>
+            </div>
+          )}
           <p className="mt-1 text-sm text-sage">Start fresh with empty wallets and a cleared ledger.</p>
-          <button type="button" onClick={resetWalletData} disabled={!user || resettingData} className="mt-4 flex min-h-[44px] items-center gap-2 rounded-full border border-rose-200 px-5 py-3 text-sm font-bold text-rose-600 disabled:opacity-50 dark:border-rose-500/20 dark:text-rose-400">
+          <button type="button" onClick={resetWalletData} disabled={!user || resettingData || resumingCycle} className="mt-4 flex min-h-[44px] items-center gap-2 rounded-full border border-rose-200 px-5 py-3 text-sm font-bold text-rose-600 disabled:opacity-50 dark:border-rose-500/20 dark:text-rose-400">
             {resettingData ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             {resettingData ? 'Resetting wallet data…' : 'Reset All Data'}
           </button>

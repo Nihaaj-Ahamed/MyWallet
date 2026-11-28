@@ -54,6 +54,7 @@ interface WalletContextType {
   editTransaction: (id: string, amount: number, description: string, category: string, source: 'hand' | 'bank' | 'option') => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
   resetToMocks: () => Promise<void>;
+  resumePreviousCycle: (currentId: string, previousId: string, includeIncome: boolean) => Promise<void>;
 }
 
 const WalletContext = createContext<WalletContextType | undefined>(undefined);
@@ -1082,6 +1083,36 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveStateToLocal(cycles, updatedTransactions, debts, updatedSavings);
   };
 
+  const resumePreviousCycle = async (currentId: string, previousId: string, includeIncome: boolean) => {
+    const [current, previous, ...older] = cycles;
+    if (current?.id !== currentId || previous?.id !== previousId) {
+      throw new Error('Your cycles changed. Refresh and try again.');
+    }
+
+    const deductions = JSON.parse(localStorage.getItem('vault_day_cycle_quick_deductions') ?? '[]') as { cycleId: string }[];
+    const updatedDeductions = deductions.map(item => item.cycleId === currentId ? { ...item, cycleId: previousId } : item);
+    if (supabase) {
+      if (!userId) throw new Error('Sign in before resuming a cycle.');
+      const { error } = await supabase.rpc('resume_previous_cycle', {
+        current_id: currentId,
+        previous_id: previousId,
+        include_income: includeIncome,
+      });
+      if (error) throw new Error(error.message);
+    }
+
+    const updatedCycles = [{
+      ...previous,
+      end_date: previous.end_date > current.end_date ? previous.end_date : current.end_date,
+      income: previous.income + (includeIncome ? current.income : 0),
+    }, ...older];
+    const updatedTransactions = transactions.map(item => item.cycle_id === currentId ? { ...item, cycle_id: previousId } : item);
+    localStorage.setItem('vault_day_cycle_quick_deductions', JSON.stringify(updatedDeductions));
+    saveStateToLocal(updatedCycles, updatedTransactions, debts, savings);
+    setCycles(updatedCycles);
+    setTransactions(updatedTransactions);
+  };
+
   // Master Reset
   const resetToMocks = async () => {
     if (typeof window === 'undefined') return;
@@ -1151,7 +1182,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateActiveCycleIncome,
       editTransaction,
       deleteTransaction,
-      resetToMocks
+      resetToMocks,
+      resumePreviousCycle,
     }}>
       {children}
     </WalletContext.Provider>
