@@ -560,7 +560,7 @@ export default function Dashboard() {
     setEditDebtAmount(Math.abs(d.amount).toString());
     setEditDebtPersonName(d.person_name);
     setEditDebtType(d.type);
-    setEditDebtDescription(d.description || '');
+    setEditDebtDescription((d.description || '').replace(/^\[(Bank|Hand)\]\s*/, ''));
   };
 
   const handleSaveDebtEdit = async () => {
@@ -579,7 +579,7 @@ export default function Dashboard() {
   };
 
   const handleDeleteDebt = async (id: string) => {
-    if (confirm("Are you sure you want to delete this trust ledger? This will remove the debt record.")) {
+    if (confirm("Delete this trust ledger and its original transaction? The original transaction's wallet impact will be reversed; settlement entries will remain.")) {
       await deleteDebt(id);
     }
   };
@@ -1295,8 +1295,9 @@ export default function Dashboard() {
                   <label className="text-[10px] uppercase text-slate-muted block font-semibold">Category</label>
                   <select
                     value={editCategory}
+                    disabled={editingTransaction?.category === 'Debt' || editingTransaction?.category === 'Debt Settlement'}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="glass-input w-full rounded-lg px-3 py-2 text-sm focus:border-charcoal dark:focus:border-[#4DB6AC]"
+                    className="glass-input w-full rounded-lg px-3 py-2 text-sm focus:border-charcoal dark:focus:border-[#4DB6AC] disabled:opacity-60"
                   >
                     <option value="Food" className="bg-white dark:bg-[#1B2623] text-charcoal dark:text-white">Food</option>
                     <option value="Travel (Colombo)" className="bg-white dark:bg-[#1B2623] text-charcoal dark:text-white">Travel (Colombo)</option>
@@ -1312,8 +1313,9 @@ export default function Dashboard() {
                   <input
                     type="text"
                     value={editDescription}
+                    disabled={editingTransaction?.category === 'Debt' || editingTransaction?.category === 'Debt Settlement'}
                     onChange={(e) => setEditDescription(e.target.value)}
-                    className="glass-input w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
+                    className="glass-input w-full rounded-lg px-3 py-2 text-sm focus:outline-none disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -1579,7 +1581,57 @@ export default function Dashboard() {
         return [{ key: id, date, wallet, category, description: detail, amount, transaction }];
       });
     const walletActivity = walletMovements.filter(item => !isDebtTransaction(item));
-    const debtActivity = walletMovements.filter(isDebtTransaction);
+    const debtMovements = walletMovements.filter(isDebtTransaction);
+    const debtGroupByTransactionId = new Map<string, string>();
+    const debtGroupCreatedAt = new Map<string, string>();
+    const debtOrigins = transactions.filter(transaction => transaction.category === 'Debt');
+    for (const origin of debtOrigins) {
+      const group = origin.debt_id ? `debt:${origin.debt_id}` : `legacy:${origin.id}`;
+      debtGroupByTransactionId.set(origin.id, group);
+      debtGroupCreatedAt.set(group, origin.created_at);
+    }
+    for (const transaction of transactions.filter(item => isDebtTransaction(item) && item.debt_id)) {
+      debtGroupByTransactionId.set(transaction.id, `debt:${transaction.debt_id}`);
+    }
+    for (const settlement of transactions.filter(transaction => transaction.category === 'Debt Settlement' && !transaction.debt_id)) {
+      const match = /^\[(Bank|Hand)\]\s*Settled Debt with (.+)$/.exec(settlement.description);
+      if (!match) continue;
+      const personName = match[2];
+      const possibleOrigins = debtOrigins
+        .filter(origin => {
+          if (origin.debt_id || origin.created_at > settlement.created_at) return false;
+          const action = origin.type === 'expense' ? 'Lent money to ' : 'Borrowed money from ';
+          const description = origin.description.replace(/^\[(Bank|Hand)\]\s*/, '');
+          const originName = description.slice(action.length);
+          return description.startsWith(action) &&
+            (originName === personName || originName.startsWith(`${personName} - `));
+        })
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const origin = possibleOrigins[0];
+      if (origin) {
+        const group = debtGroupByTransactionId.get(origin.id);
+        if (group) debtGroupByTransactionId.set(settlement.id, group);
+      }
+    }
+    const debtActivity = debtMovements.sort((a, b) => {
+      const aTransaction = a.transaction;
+      const bTransaction = b.transaction;
+      const aGroup = aTransaction ? debtGroupByTransactionId.get(aTransaction.id) : undefined;
+      const bGroup = bTransaction ? debtGroupByTransactionId.get(bTransaction.id) : undefined;
+      if (aGroup && aGroup === bGroup && aTransaction && bTransaction) {
+        if (aTransaction.category !== bTransaction.category) {
+          return aTransaction.category === 'Debt' ? -1 : 1;
+        }
+        return aTransaction.created_at.localeCompare(bTransaction.created_at);
+      }
+      if (aGroup && bGroup && aGroup !== bGroup) {
+        return (debtGroupCreatedAt.get(bGroup) ?? '').localeCompare(debtGroupCreatedAt.get(aGroup) ?? '');
+      }
+      if (aGroup && !bGroup) return -1;
+      if (!aGroup && bGroup) return 1;
+      return b.date.localeCompare(a.date) ||
+        (bTransaction?.created_at ?? '').localeCompare(aTransaction?.created_at ?? '');
+    });
     const walletOutflows = (wallet: WalletLabel) => walletActivity.filter(item => item.wallet === wallet && item.amount < 0);
     const formatWalletAmount = (amount: number) =>
       `${amount < 0 ? '-' : amount > 0 ? '+' : ''}Rs. ${Math.abs(amount).toLocaleString()}`;
@@ -1803,7 +1855,6 @@ export default function Dashboard() {
           </>)}
         </div>
 
-        <div className={forPrint ? "print-statement-columns" : "contents"}>
         {renderSection("Wallet Activity", <div className="statement-wallet-activity">
           {renderSection("Income & Money In", renderWalletActivity(walletActivity.filter(item => item.amount > 0), true))}
           {renderSection("Hand Money Outflows", renderWalletActivity(walletOutflows('Hand Money')))}
@@ -1887,8 +1938,6 @@ export default function Dashboard() {
             </div>
           )}
         </>)}
-
-        </div>
 
         {forPrint && <footer className="print-statement-footer">
           <span>Security ID Reference: VAULT-OFFICIAL-{monthName.replace(' ', '-').toUpperCase()}</span>
