@@ -184,6 +184,7 @@ export default function Dashboard() {
   });
 
   interface QuickCycleDeduction {
+    id: string;
     cycleId: string;
     date: string;
     amount: number;
@@ -198,18 +199,86 @@ export default function Dashboard() {
   const [editingQuickIndex, setEditingQuickIndex] = useState<number | null>(null);
   const [editQuickAmount, setEditQuickAmount] = useState('');
   const [editQuickDescription, setEditQuickDescription] = useState('');
+  const [quickLedgerSyncReady, setQuickLedgerSyncReady] = useState(false);
   const [quickDeductionLedger, setQuickDeductionLedger] = useState<QuickCycleDeduction[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
-      return JSON.parse(localStorage.getItem('vault_day_cycle_quick_deductions') || '[]');
+      return (JSON.parse(localStorage.getItem('vault_day_cycle_quick_deductions') || '[]') as Partial<QuickCycleDeduction>[])
+        .map(item => ({ ...item, id: item.id || crypto.randomUUID() })) as QuickCycleDeduction[];
     } catch {
       return [];
     }
   });
+
+  useEffect(() => {
+    if (!supabase) {
+      setQuickLedgerSyncReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    const loadQuickDeductions = async () => {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user.id;
+      if (!userId) {
+        if (!cancelled) setQuickLedgerSyncReady(true);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('day_cycle_deductions')
+        .select('id, cycle_id, date, amount, description, mode')
+        .eq('user_id', userId);
+      if (error) {
+        console.error('[MyWallet DB] load day cycle deductions:', error.message);
+        if (!cancelled) setQuickLedgerSyncReady(true);
+        return;
+      }
+
+      if (cancelled) return;
+      const localItems = quickDeductionLedger;
+      const remoteItems: QuickCycleDeduction[] = (data || []).map((item: any) => ({
+        id: item.id,
+        cycleId: item.cycle_id,
+        date: item.date,
+        amount: Number(item.amount),
+        description: item.description || undefined,
+        mode: item.mode,
+      }));
+      const byId = new Map(remoteItems.map(item => [item.id, item]));
+      localItems.forEach(item => {
+        if (!byId.has(item.id)) byId.set(item.id, item);
+      });
+      setQuickDeductionLedger(Array.from(byId.values()));
+      setQuickLedgerSyncReady(true);
+    };
+
+    void loadQuickDeductions();
+    return () => { cancelled = true; };
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     localStorage.setItem('vault_day_cycle_quick_deductions', JSON.stringify(quickDeductionLedger));
-  }, [quickDeductionLedger]);
+    if (!quickLedgerSyncReady || !supabase) return;
+
+    void (async () => {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user.id;
+      if (!userId || quickDeductionLedger.length === 0) return;
+      const rows = quickDeductionLedger.map(item => ({
+        id: item.id,
+        user_id: userId,
+        cycle_id: item.cycleId,
+        date: item.date,
+        amount: item.amount,
+        description: item.description || null,
+        mode: item.mode || 'quick',
+      }));
+      const { error } = await supabase.from('day_cycle_deductions').upsert(rows, { onConflict: 'id' });
+      if (error) console.error('[MyWallet DB] save day cycle deductions:', error.message);
+    })();
+  }, [quickDeductionLedger, quickLedgerSyncReady]);
 
   // Expanded monthly accordion states (stores expanded status per monthYear string)
   const [expandedMonths, setExpandedMonths] = useState<{ [key: string]: boolean }>({});
@@ -436,7 +505,7 @@ export default function Dashboard() {
 
     setQuickDeductionLedger(prev => [
       ...prev,
-      { cycleId: activeCycle.id, date: today, amount, mode: 'quick' },
+      { id: crypto.randomUUID(), cycleId: activeCycle.id, date: today, amount, mode: 'quick' },
     ]);
   };
 
@@ -451,6 +520,7 @@ export default function Dashboard() {
     setQuickDeductionLedger(prev => [
       ...prev,
       {
+        id: crypto.randomUUID(),
         cycleId: activeCycle.id,
         date: getLocalDateString(),
         amount,
@@ -485,6 +555,14 @@ export default function Dashboard() {
 
   const handleDeleteQuickDeduction = (index: number) => {
     if (!confirm("Delete this Day Cycle deduction?")) return;
+    const item = quickDeductionLedger[index];
+    if (item && supabase) {
+      void supabase.auth.getSession().then(({ data }) => {
+        const userId = data.session?.user.id;
+        if (!userId) return;
+        return supabase.from('day_cycle_deductions').delete().eq('id', item.id).eq('user_id', userId);
+      });
+    }
     setQuickDeductionLedger(prev => prev.filter((_, itemIndex) => itemIndex !== index));
     setEditingQuickIndex(null);
   };
@@ -2645,7 +2723,42 @@ export default function Dashboard() {
               {sortedCycleDates.map(dateStr => {
                 const items = groupedCycleTransactions[dateStr] || [];
                 const dailySpent = calculateDailySpent(items, dateStr);
+                const dailyExpenseItems = items.filter(t => t.type === 'expense' && !countsTowardCycleSpending(t));
+                const dailyExpenseTotal = dailyExpenseItems.reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                const cycleExpenseItems = items.filter(t => t.type === 'expense' && countsTowardCycleSpending(t));
                 const isExpanded = !!expandedCycleDates[dateStr];
+
+                const renderCycleExpense = (t: Transaction) => {
+                  const isBank = t.description.startsWith('[Bank]');
+                  const isOption = t.description.startsWith('[Option]');
+                  let descClean = t.description;
+                  if (descClean.startsWith('[Bank]')) descClean = descClean.replace('[Bank]', '').trim();
+                  if (descClean.startsWith('[Hand]')) descClean = descClean.replace('[Hand]', '').trim();
+                  if (descClean.startsWith('[Option]')) descClean = descClean.replace('[Option]', '').trim();
+                  descClean = descClean.replace('[DayCycle]', '').trim();
+
+                  return renderSwipeActions(`cycle-${t.id}`, (
+                    <div className="flex items-center gap-3 p-3 text-left">
+                      {getTransactionAvatar(t.category, t.description, t.type)}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-[8px] uppercase px-1.5 py-0.5 rounded-full font-bold ${
+                            isBank
+                              ? 'bg-blue-50 text-blue-600 border border-blue-100/50'
+                              : isOption
+                                ? 'bg-purple-50 text-purple-600 border border-purple-100/50'
+                                : 'bg-amber-50 text-amber-600 border border-amber-100/50'
+                          }`}>
+                            {isBank ? 'Bank' : isOption ? 'Option' : 'Hand'}
+                          </span>
+                          <span className="text-[9px] text-sage font-semibold">{t.category}</span>
+                        </div>
+                        <p className="text-xs font-semibold text-charcoal mt-1 leading-tight">{descClean}</p>
+                      </div>
+                      <span className="font-sans text-xs font-black mr-2 text-rose-500">-Rs. {Math.abs(t.amount).toLocaleString()}</span>
+                    </div>
+                  ), transactionActions(t), { className: 'rounded-2xl border border-slate-100' });
+                };
                 
                 // Format date string for display (e.g., YYYY-MM-DD to DD/MM/YYYY)
                 const parts = dateStr.split('-');
@@ -2669,6 +2782,22 @@ export default function Dashboard() {
                     {/* Expandable Panel */}
                     {isExpanded && (
                       <div className="border-t border-slate-100 p-3 space-y-3 bg-slate-50/50">
+                        <div className="rounded-xl border border-slate-100 bg-white p-3">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-sage">Daily expenses</span>
+                            <span className="text-[10px] font-bold text-charcoal">Total: Rs. {dailyExpenseTotal.toLocaleString()}</span>
+                          </div>
+                          {dailyExpenseItems.length === 0 ? (
+                            <p className="py-1 text-[10px] italic text-sage">No daily expenses for this date.</p>
+                          ) : (
+                            <div className="space-y-2">{dailyExpenseItems.map(renderCycleExpense)}</div>
+                          )}
+                        </div>
+                        <div className="rounded-xl border border-rose-100 bg-white p-3">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-sage">Day Cycle deductions</span>
+                            <span className="text-[10px] font-bold text-rose-500">Total: Rs. {dailySpent.toLocaleString()}</span>
+                          </div>
                         {activeCycle && quickDeductionLedger
                           .filter(item => item.cycleId === activeCycle.id && item.date === dateStr)
                           .map((item) => {
@@ -2717,50 +2846,13 @@ export default function Dashboard() {
                               label: 'deduction',
                             }, { className: 'rounded-2xl border border-slate-100' });
                           })}
-                        {items
-                          .filter(t => t.type === 'expense')
-                          .map(t => {
-                          const isExpense = t.type === 'expense';
-                          const isBank = t.description.startsWith('[Bank]');
-                          const isOption = t.description.startsWith('[Option]');
-                          
-                          let descClean = t.description;
-                          if (descClean.startsWith('[Bank]')) descClean = descClean.replace('[Bank]', '').trim();
-                          if (descClean.startsWith('[Hand]')) descClean = descClean.replace('[Hand]', '').trim();
-                          if (descClean.startsWith('[Option]')) descClean = descClean.replace('[Option]', '').trim();
-                          descClean = descClean.replace('[DayCycle]', '').trim();
-
-                          return renderSwipeActions(`cycle-${t.id}`, (
-                            <div className="flex items-center gap-3 p-3 text-left">
-                              {/* Avatar */}
-                              {getTransactionAvatar(t.category, t.description, t.type)}
-
-                              {/* Details */}
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className={`text-[8px] uppercase px-1.5 py-0.5 rounded-full font-bold ${
-                                    isBank
-                                      ? 'bg-blue-50 text-blue-600 border border-blue-100/50'
-                                      : isOption
-                                        ? 'bg-purple-50 text-purple-600 border border-purple-100/50'
-                                        : 'bg-amber-50 text-amber-600 border border-amber-100/50'
-                                  }`}>
-                                    {isBank ? 'Bank' : isOption ? 'Option' : 'Hand'}
-                                  </span>
-                                  <span className="text-[9px] text-sage font-semibold">{t.category}</span>
-                                </div>
-                                <p className="text-xs font-semibold text-charcoal mt-1 leading-tight">{descClean}</p>
-                              </div>
-
-                              {/* Amount */}
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                <span className={`font-sans text-xs font-black mr-2 ${isExpense ? 'text-rose-500' : 'text-emerald-600'}`}>
-                                  {isExpense ? '-' : '+'}Rs. {Math.abs(t.amount).toLocaleString()}
-                                </span>
-                              </div>
-                            </div>
-                          ), transactionActions(t), { className: 'rounded-2xl border border-slate-100' });
-                        })}
+                        {cycleExpenseItems.length > 0 && (
+                          <div className="space-y-2">
+                            {cycleExpenseItems.map(renderCycleExpense)}
+                          </div>
+                        )}
+                        {dailySpent === 0 && <p className="py-1 text-[10px] italic text-sage">No Day Cycle deductions for this date.</p>}
+                        </div>
                       </div>
                     )}
                   </div>

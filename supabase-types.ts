@@ -31,6 +31,39 @@ export interface Database {
           created_at?: string;
         };
       };
+      day_cycle_deductions: {
+        Relationships: [];
+        Row: {
+          id: string;
+          user_id: string;
+          cycle_id: string;
+          date: string;
+          amount: number;
+          description: string | null;
+          mode: 'quick' | 'custom';
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          cycle_id: string;
+          date: string;
+          amount: number;
+          description?: string | null;
+          mode?: 'quick' | 'custom';
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          cycle_id?: string;
+          date?: string;
+          amount?: number;
+          description?: string | null;
+          mode?: 'quick' | 'custom';
+          created_at?: string;
+        };
+      };
       transactions: {
         Relationships: [];
         Row: {
