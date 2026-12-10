@@ -211,21 +211,22 @@ export default function Dashboard() {
   });
 
   useEffect(() => {
-    if (!supabase) {
+    const supabaseClient = supabase;
+    if (!supabaseClient) {
       setQuickLedgerSyncReady(true);
       return;
     }
 
     let cancelled = false;
     const loadQuickDeductions = async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = await supabaseClient.auth.getSession();
       const userId = sessionData.session?.user.id;
       if (!userId) {
         if (!cancelled) setQuickLedgerSyncReady(true);
         return;
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await supabaseClient
         .from('day_cycle_deductions')
         .select('id, cycle_id, date, amount, description, mode')
         .eq('user_id', userId);
@@ -260,10 +261,11 @@ export default function Dashboard() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     localStorage.setItem('vault_day_cycle_quick_deductions', JSON.stringify(quickDeductionLedger));
-    if (!quickLedgerSyncReady || !supabase) return;
+    const supabaseClient = supabase;
+    if (!quickLedgerSyncReady || !supabaseClient) return;
 
     void (async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = await supabaseClient.auth.getSession();
       const userId = sessionData.session?.user.id;
       if (!userId || quickDeductionLedger.length === 0) return;
       const rows = quickDeductionLedger.map(item => ({
@@ -275,7 +277,7 @@ export default function Dashboard() {
         description: item.description || null,
         mode: item.mode || 'quick',
       }));
-      const { error } = await supabase.from('day_cycle_deductions').upsert(rows, { onConflict: 'id' });
+      const { error } = await supabaseClient.from('day_cycle_deductions').upsert(rows, { onConflict: 'id' });
       if (error) console.error('[MyWallet DB] save day cycle deductions:', error.message);
     })();
   }, [quickDeductionLedger, quickLedgerSyncReady]);
@@ -556,11 +558,12 @@ export default function Dashboard() {
   const handleDeleteQuickDeduction = (index: number) => {
     if (!confirm("Delete this Day Cycle deduction?")) return;
     const item = quickDeductionLedger[index];
-    if (item && supabase) {
-      void supabase.auth.getSession().then(({ data }) => {
+    const supabaseClient = supabase;
+    if (item && supabaseClient) {
+      void supabaseClient.auth.getSession().then(({ data }) => {
         const userId = data.session?.user.id;
         if (!userId) return;
-        return supabase.from('day_cycle_deductions').delete().eq('id', item.id).eq('user_id', userId);
+        return supabaseClient.from('day_cycle_deductions').delete().eq('id', item.id).eq('user_id', userId);
       });
     }
     setQuickDeductionLedger(prev => prev.filter((_, itemIndex) => itemIndex !== index));
@@ -2723,7 +2726,12 @@ export default function Dashboard() {
               {sortedCycleDates.map(dateStr => {
                 const items = groupedCycleTransactions[dateStr] || [];
                 const dailySpent = calculateDailySpent(items, dateStr);
-                const dailyExpenseItems = items.filter(t => t.type === 'expense' && !countsTowardCycleSpending(t));
+                const dailyExpenseItems = items.filter(t =>
+                  t.type === 'expense' &&
+                  !countsTowardCycleSpending(t) &&
+                  !['Debt', 'Debt Settlement', 'Savings Sweep', 'Cycle Income', 'Adjustment'].includes(t.category) &&
+                  !t.description.startsWith('[Withdrawal]')
+                );
                 const dailyExpenseTotal = dailyExpenseItems.reduce((sum, t) => sum + Math.abs(t.amount), 0);
                 const cycleExpenseItems = items.filter(t => t.type === 'expense' && countsTowardCycleSpending(t));
                 const isExpanded = !!expandedCycleDates[dateStr];
