@@ -2429,9 +2429,23 @@ export default function Dashboard() {
           .filter(item => item.cycleId === activeCycle.id)
           .map(item => item.date)
       : [];
+    const today = new Date();
+    const todayDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const ledgerEndDate = activeCycle && activeCycle.end_date > todayDate
+      ? activeCycle.end_date
+      : todayDate;
+    const calendarDates: string[] = [];
+    if (activeCycle && activeCycle.start_date <= ledgerEndDate) {
+      const date = new Date(`${activeCycle.start_date}T00:00:00.000Z`);
+      const endTime = new Date(`${ledgerEndDate}T00:00:00.000Z`).getTime();
+      while (date.getTime() <= endTime) {
+        calendarDates.push(date.toISOString().slice(0, 10));
+        date.setUTCDate(date.getUTCDate() + 1);
+      }
+    }
     // Sort dates chronologically newest first
     const sortedCycleDates = Array.from(
-      new Set([...Object.keys(groupedCycleTransactions), ...quickDeductionDates]),
+      new Set([...Object.keys(groupedCycleTransactions), ...quickDeductionDates, ...calendarDates]),
     ).sort((a, b) => b.localeCompare(a));
 
     const calculateDailySpent = (items: Transaction[] = [], date: string) => {
@@ -2623,6 +2637,10 @@ export default function Dashboard() {
             <div className="space-y-2">
               {sortedCycleDates.map(dateStr => {
                 const items = groupedCycleTransactions[dateStr] || [];
+                const dailyExpenses = items.filter(t => t.type === 'expense');
+                const hasQuickDeductions = activeCycle && quickDeductionLedger.some(
+                  item => item.cycleId === activeCycle.id && item.date === dateStr,
+                );
                 const dailySpent = calculateDailySpent(items, dateStr);
                 const isExpanded = !!expandedCycleDates[dateStr];
                 
@@ -2696,9 +2714,10 @@ export default function Dashboard() {
                               label: 'deduction',
                             }, { className: 'rounded-2xl border border-slate-100' });
                           })}
-                        {items
-                          .filter(t => t.type === 'expense')
-                          .map(t => {
+                        {!hasQuickDeductions && dailyExpenses.length === 0 && (
+                          <p className="py-2 text-center text-[10px] italic text-sage">No spending recorded for this day</p>
+                        )}
+                        {dailyExpenses.map(t => {
                           const isExpense = t.type === 'expense';
                           const isBank = t.description.startsWith('[Bank]');
                           const isOption = t.description.startsWith('[Option]');
