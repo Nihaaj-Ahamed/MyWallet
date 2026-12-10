@@ -346,8 +346,7 @@ export default function Dashboard() {
   const cycleTransactions = activeCycle 
     ? transactions.filter(t =>
         t.cycle_id === activeCycle.id &&
-        t.date >= activeCycle.start_date &&
-        t.date <= activeCycle.end_date
+        t.date >= activeCycle.start_date
       )
     : [];
   const cycleBaseIncome = activeCycle?.income || 0;
@@ -2429,10 +2428,25 @@ export default function Dashboard() {
           .filter(item => item.cycleId === activeCycle.id)
           .map(item => item.date)
       : [];
+    // Show every calendar day in the active cycle, including days without entries.
+    // An active cycle can continue past its planned end date, so keep its ledger
+    // visible through today and through any later transaction already recorded.
+    const cycleDates = new Set([...Object.keys(groupedCycleTransactions), ...quickDeductionDates]);
+    if (activeCycle) {
+      const today = new Date().toISOString().slice(0, 10);
+      const lastCycleTransactionDate = Object.keys(groupedCycleTransactions).sort().at(-1);
+      const lastDate = [activeCycle.end_date, today, lastCycleTransactionDate ?? activeCycle.start_date]
+        .sort()
+        .at(-1)!;
+      const date = new Date(`${activeCycle.start_date}T12:00:00`);
+      const endDate = new Date(`${lastDate}T12:00:00`);
+      while (date <= endDate) {
+        cycleDates.add(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
+        date.setDate(date.getDate() + 1);
+      }
+    }
     // Sort dates chronologically newest first
-    const sortedCycleDates = Array.from(
-      new Set([...Object.keys(groupedCycleTransactions), ...quickDeductionDates]),
-    ).sort((a, b) => b.localeCompare(a));
+    const sortedCycleDates = Array.from(cycleDates).sort((a, b) => b.localeCompare(a));
 
     const calculateDailySpent = (items: Transaction[] = [], date: string) => {
       const transactionSpent = items
