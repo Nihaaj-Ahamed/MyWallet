@@ -2432,12 +2432,19 @@ export default function Dashboard() {
     // An active cycle can continue past its planned end date, so keep its ledger
     // visible through today and through any later transaction already recorded.
     const cycleDates = new Set([...Object.keys(groupedCycleTransactions), ...quickDeductionDates]);
+    let cycleDisplayEndDate = activeCycle?.end_date;
     if (activeCycle) {
       const today = new Date().toISOString().slice(0, 10);
       const lastCycleTransactionDate = Object.keys(groupedCycleTransactions).sort().at(-1);
-      const lastDate = [activeCycle.end_date, today, lastCycleTransactionDate ?? activeCycle.start_date]
+      const lastDate = [
+        activeCycle.end_date,
+        today,
+        lastCycleTransactionDate ?? activeCycle.start_date,
+        ...quickDeductionDates,
+      ]
         .sort()
         .at(-1)!;
+      cycleDisplayEndDate = lastDate;
       const date = new Date(`${activeCycle.start_date}T12:00:00`);
       const endDate = new Date(`${lastDate}T12:00:00`);
       while (date <= endDate) {
@@ -2472,7 +2479,7 @@ export default function Dashboard() {
         </div>
         {activeCycle && (
           <p className="text-[10px] font-bold text-sage">
-            Base income period: {activeCycle.start_date} to {activeCycle.end_date}
+            Cycle dates: {activeCycle.start_date} to {cycleDisplayEndDate}
           </p>
         )}
 
