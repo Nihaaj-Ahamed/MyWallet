@@ -77,16 +77,19 @@ export default function Dashboard() {
   } = useWallet();
 
   const router = useRouter();
+  const [showDebtHistory, setShowDebtHistory] = useState(true);
 
   useEffect(() => {
     if (!supabase) return;
 
     supabase.auth.getSession().then(({ data }) => {
       if (!data.session) router.replace('/sign-in');
+      else setShowDebtHistory(data.session.user.user_metadata?.show_debt_history !== false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) router.replace('/sign-in');
+      else setShowDebtHistory(session.user.user_metadata?.show_debt_history !== false);
     });
 
     return () => subscription.unsubscribe();
@@ -1949,7 +1952,7 @@ export default function Dashboard() {
           })}
         </div>)}
 
-        {renderSection("Debt Transactions", renderWalletActivity(debtActivity, true, 'Net Debt Movement'))}
+        {showDebtHistory && renderSection("Debt Transactions", renderWalletActivity(debtActivity, true, 'Net Debt Movement'))}
 
         {renderSection("Day Cycle Deductions", <>
           {printDayCycleTransactions.length === 0 && printCycleDeductions.length === 0 ? (

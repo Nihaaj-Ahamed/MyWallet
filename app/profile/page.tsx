@@ -35,6 +35,8 @@ export default function ProfilePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [savingDebtHistoryPreference, setSavingDebtHistoryPreference] = useState(false);
+  const [showDebtHistory, setShowDebtHistory] = useState(true);
   const [resettingData, setResettingData] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
@@ -58,6 +60,7 @@ export default function ProfilePage() {
       }
       setUser(data.session.user);
       setFullName(data.session.user.user_metadata?.full_name || '');
+      setShowDebtHistory(data.session.user.user_metadata?.show_debt_history !== false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -65,6 +68,7 @@ export default function ProfilePage() {
       else {
         setUser(session.user);
         setFullName(session.user.user_metadata?.full_name || '');
+        setShowDebtHistory(session.user.user_metadata?.show_debt_history !== false);
       }
     });
 
@@ -78,6 +82,24 @@ export default function ProfilePage() {
     document.documentElement.classList.remove('theme-light', 'theme-dark', 'dark');
     document.documentElement.classList.add(`theme-${nextTheme}`);
     if (nextTheme === 'dark') document.documentElement.classList.add('dark');
+  };
+
+  const updateDebtHistoryPreference = async (enabled: boolean) => {
+    if (!supabase || savingDebtHistoryPreference) return;
+    setSavingDebtHistoryPreference(true);
+    setError(null);
+    setNotice(null);
+    const { data, error: updateError } = await supabase.auth.updateUser({
+      data: { show_debt_history: enabled },
+    });
+    setSavingDebtHistoryPreference(false);
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    setUser(data.user);
+    setShowDebtHistory(data.user.user_metadata?.show_debt_history !== false);
+    setNotice(enabled ? 'Debt transaction history is now visible.' : 'Debt transaction history is now hidden.');
   };
 
   const saveProfile = async (event: React.FormEvent) => {
@@ -292,6 +314,29 @@ export default function ProfilePage() {
             <button type="button" onClick={toggleTheme} className="glass-panel !rounded-full min-h-[44px] px-5 text-sm font-bold">
               Switch to {theme === 'light' ? 'dark' : 'light'}
             </button>
+          </div>
+        </section>
+
+        <section className="glass-panel mt-4 p-5 md:p-6">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-extrabold">Debt transaction history</h2>
+              <p className="mt-1 max-w-xl text-sm text-sage">
+                Show or hide debt activity in statements. Payable and receivable balances remain available either way.
+              </p>
+            </div>
+            <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-3">
+              <span className="text-xs font-bold">{showDebtHistory ? 'Shown' : 'Hidden'}</span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={showDebtHistory}
+                disabled={savingDebtHistoryPreference}
+                onChange={(event) => void updateDebtHistoryPreference(event.target.checked)}
+                className="h-5 w-5 accent-charcoal disabled:opacity-50"
+                aria-label="Show debt transaction history in statements"
+              />
+            </label>
           </div>
         </section>
 
