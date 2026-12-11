@@ -1846,35 +1846,33 @@ export default function Dashboard() {
       </table>
     );
 
-    const monthStart = `${printPrefix}-01`;
-    const monthEndDate = new Date(Number(printPrefix.slice(0, 4)), Number(printPrefix.slice(5, 7)), 0);
-    const monthEnd = `${printPrefix}-${String(monthEndDate.getDate()).padStart(2, '0')}`;
     const printCycleSummary = cycles
       .map((cycle, index) => {
         const nextCycleStart = cycles[index - 1]?.start_date;
-        let cycleEnd = nextCycleStart && nextCycleStart < cycle.end_date
+        let endDate = nextCycleStart && nextCycleStart < cycle.end_date
           ? nextCycleStart
           : cycle.end_date;
         if (cycle.id === activeCycle?.id) {
-          const relatedDates = [
+          const cycleDates = [
             ...transactions.filter(transaction => transaction.cycle_id === cycle.id).map(transaction => transaction.date),
             ...quickDeductionLedger.filter(item => item.cycleId === cycle.id).map(item => item.date),
             getLocalDateString(),
           ];
-          cycleEnd = [cycleEnd, ...relatedDates].sort().at(-1)!;
+          endDate = [endDate, ...cycleDates].sort().at(-1)!;
         }
-        const periodStart = cycle.start_date > monthStart ? cycle.start_date : monthStart;
-        const periodEnd = cycleEnd < monthEnd ? cycleEnd : monthEnd;
-        return { cycle, periodStart, periodEnd };
+        return { cycle, endDate };
       })
-      .filter(({ periodStart, periodEnd }) => periodStart <= periodEnd)
+      .filter(({ cycle, endDate }) =>
+        endDate >= `${printPrefix}-01` &&
+        cycle.start_date <= `${printPrefix}-31`
+      )
       .reverse()
-      .map(({ cycle, periodStart, periodEnd }) => {
+      .map(({ cycle, endDate }) => {
         const dailySpent = new Map<string, number>();
         const cycleRegularExpenses = transactions.filter(t =>
           t.cycle_id === cycle.id &&
-          t.date >= periodStart &&
-          t.date <= periodEnd &&
+          t.date >= cycle.start_date &&
+          t.date <= endDate &&
           t.type === 'expense' &&
           !countsTowardCycleSpending(t) &&
           t.category !== 'Savings Sweep' &&
@@ -1886,8 +1884,8 @@ export default function Dashboard() {
             (dailySpent.get(transaction.date) ?? 0) + Math.abs(transaction.amount));
         }
         const dailyTotals: { date: string; amount: number }[] = [];
-        const date = new Date(`${periodStart}T12:00:00`);
-        const finalDate = new Date(`${periodEnd}T12:00:00`);
+        const date = new Date(`${cycle.start_date}T12:00:00`);
+        const finalDate = new Date(`${endDate}T12:00:00`);
         while (date <= finalDate) {
           const dateString = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
           dailyTotals.push({ date: dateString, amount: dailySpent.get(dateString) ?? 0 });
@@ -1895,7 +1893,7 @@ export default function Dashboard() {
         }
         const total = dailyTotals.reduce((sum, item) => sum + item.amount, 0);
 
-        return { cycle, periodStart, periodEnd, dailyTotals, total };
+        return { cycle, endDate, dailyTotals, total };
       })
       .filter(({ cycle, total }) => cycle.id === activeCycle?.id || total > 0);
 
@@ -2009,16 +2007,15 @@ export default function Dashboard() {
 
         {printCycleSummary.length > 0 && (
           renderSection("Cycle Daily Spending", <>
-            {printCycleSummary.map(({ cycle, periodStart, periodEnd, dailyTotals, total }) => (
+            {printCycleSummary.map(({ cycle, endDate, dailyTotals, total }) => (
               <div key={cycle.id} className="print-statement-cycle">
                 <p className="font-bold">
-                  {periodStart.replaceAll('-', '.')}
-                  {` - ${periodEnd.replaceAll('-', '.')}`}
+                  {cycle.start_date.replaceAll('-', '.')}
+                  {` - ${endDate.replaceAll('-', '.')}`}
                 </p>
                 <p className="break-words">
-                  {dailyTotals.map(({ date, amount }) => `${date.slice(8)}: ${amount.toLocaleString()}`).join(' · ')}
+                  {dailyTotals.map(({ amount }) => amount.toLocaleString()).join(' + ')} = <strong>{total.toLocaleString()}</strong>
                 </p>
-                <p className="text-right font-bold">Monthly cycle spending: Rs. {total.toLocaleString()}</p>
               </div>
             ))}
           </>)
